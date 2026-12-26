@@ -1,0 +1,6 @@
+{
+  "name": "[SD] PLAYER",
+  "description": "Local-first music player with custom playlists, folders, graphic equalizer, and theme customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

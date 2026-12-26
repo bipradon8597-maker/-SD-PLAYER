@@ -1,0 +1,260 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #000000;
+  --bg-surface: #111111;
+  --bg-elevated: #1a1a1a;
+  --bg-hover: #242424;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --text-primary: #f5f5f5;
+  --text-secondary: #9a9a9a;
+  --text-muted: #666666;
+  --accent: #f24405;
+  --accent-soft: #ff6b35;
+  --accent-glow: rgba(242, 68, 5, 0.28);
+  --accent-ink: #0a0a0a;
+  --stack-edge-1: #5c5c5c;
+  --stack-edge-2: #363636;
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+.sd-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sd-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sd-scroll::-webkit-scrollbar-thumb {
+  background: rgba(160, 160, 160, 0.28);
+  border-radius: 9999px;
+}
+
+.sd-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(160, 160, 160, 0.48);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Stacked deck card edges for playlists & folders */
+.stacked-deck {
+  position: relative;
+}
+
+.stacked-deck::before,
+.stacked-deck::after {
+  content: "";
+  position: absolute;
+  top: 7%;
+  bottom: 7%;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.stacked-deck::before {
+  right: -5px;
+  left: 16%;
+  background: var(--stack-edge-1);
+  z-index: 0;
+}
+
+.stacked-deck::after {
+  top: 13%;
+  bottom: 13%;
+  right: -9px;
+  left: 24%;
+  background: var(--stack-edge-2);
+  z-index: -1;
+}
+
+.group:hover .stacked-deck::before {
+  transform: translateX(2px);
+}
+
+.group:hover .stacked-deck::after {
+  transform: translateX(3px);
+}
+
+/* Animated equalizer bars */
+@keyframes eq-bounce-1 {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(0.95); }
+}
+
+@keyframes eq-bounce-2 {
+  0%, 100% { transform: scaleY(0.85); }
+  50% { transform: scaleY(0.32); }
+}
+
+@keyframes eq-bounce-3 {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+
+@keyframes eq-bounce-4 {
+  0%, 100% { transform: scaleY(0.7); }
+  50% { transform: scaleY(0.24); }
+}
+
+.eq-bar-1 { animation: eq-bounce-1 0.85s ease-in-out infinite; }
+.eq-bar-2 { animation: eq-bounce-2 0.72s ease-in-out infinite; }
+.eq-bar-3 { animation: eq-bounce-3 0.94s ease-in-out infinite; }
+.eq-bar-4 { animation: eq-bounce-4 0.68s ease-in-out infinite; }
+
+@keyframes slow-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.spin-slow {
+  animation: slow-spin 18s linear infinite;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+    opacity: 0.7;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Custom range slider styling for seek bar & equalizer */
+input[type="range"].sd-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].sd-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type="range"].sd-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-canvas);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].sd-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+input[type="range"].sd-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type="range"].sd-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-canvas);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}
+
+/* Vertical EQ slider styling */
+input[type="range"].eq-vertical {
+  -webkit-appearance: slider-vertical;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .eq-bar-1,
+  .eq-bar-2,
+  .eq-bar-3,
+  .eq-bar-4,
+  .spin-slow,
+  .animate-sheet-up,
+  .animate-fade-in {
+    animation: none !important;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
