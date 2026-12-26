@@ -1,31 +1,44 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Heart,
   ListMusic,
+  MoreVertical,
   Pause,
   Play,
-  Plus,
   Repeat,
   Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
+  AudioLines,
   SlidersHorizontal,
-  Timer,
-  Volume2,
-  VolumeX,
-  AudioWaveform,
+  AlignLeft,
+  Camera,
+  FileText,
 } from 'lucide-react';
 import {
   ArtworkShape,
+  AudioChannelMode,
   RepeatMode,
   Track,
   VisualizerStyle,
 } from '../types/music';
 import { formatTime } from '../utils/audioSynth';
+import {
+  ArtworkPalette,
+  buildPaletteFromHex,
+  extractPaletteFromImage,
+  parseLyrics,
+} from '../utils/audioMetadata';
 import { ArtworkTile } from './ArtworkTile';
 import { VisualizerCanvas } from './VisualizerCanvas';
+import {
+  PlayerMoreSheet,
+  PlayerSettingsModal,
+  RingtoneModal,
+  SmartEditorModal,
+} from './PlayerMoreSheet';
 
 interface NowPlayingModalProps {
   open: boolean;
@@ -39,6 +52,11 @@ interface NowPlayingModalProps {
   volume: number;
   playbackRate: number;
   sleepTimerMinutes: number | null;
+  audioChannel: AudioChannelMode;
+  lyrics: string;
+  lyricsAutoScroll: boolean;
+  eqActive: boolean;
+  eqPresetName: string;
   artworkShape: ArtworkShape;
   visualizerStyle: VisualizerStyle;
   blurBg: boolean;
@@ -55,13 +73,33 @@ interface NowPlayingModalProps {
   onVolumeChange: (v: number) => void;
   onPlaybackRateChange: (r: number) => void;
   onSleepTimerChange: (mins: number | null) => void;
+  onCycleAudioChannel: () => void;
+  onChangeVisualizerStyle: (style: VisualizerStyle) => void;
+  onToggleBlurBg: () => void;
+  onToggleLyricsAutoScroll: () => void;
   onOpenAddTo: (track: Track) => void;
   onOpenEQ: () => void;
+  onOpenThemes: () => void;
+  onOpenInfo: (track: Track) => void;
   onPlayTrack: (track: Track) => void;
+  onShareTrack: (track: Track) => void;
+  onFileTransfer: (track: Track) => void;
+  onDeleteTrack: (trackId: string) => void;
+  onChangeCoverFile: (trackId: string, file: File) => Promise<void>;
+  onResetCover: (trackId: string) => Promise<void>;
+  onSaveMetadata: (
+    trackId: string,
+    updates: { title: string; artist: string; album: string; lyrics: string }
+  ) => void;
+  onExportRingtone: (track: Track, startSec: number, lengthSec: number) => Promise<void>;
+  onFeedback: (track: Track) => void;
+  backInterceptRef?: { current: (() => boolean) | null };
+  onNestedDepthChange?: (depth: number) => void;
 }
 
-const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
-const SLEEP_OPTIONS: (number | null)[] = [null, 15, 30, 60];
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const SLEEP_OPTIONS: (number | null)[] = [null, 15, 30, 45, 60];
+const VIS_ORDER: VisualizerStyle[] = ['aurora', 'orbital', 'bars', 'mirror', 'wave'];
 
 export function NowPlayingModal({
   open,
@@ -72,9 +110,13 @@ export function NowPlayingModal({
   duration,
   shuffle,
   repeat,
-  volume,
   playbackRate,
   sleepTimerMinutes,
+  audioChannel,
+  lyrics,
+  lyricsAutoScroll,
+  eqActive,
+  eqPresetName,
   artworkShape,
   visualizerStyle,
   blurBg,
@@ -88,15 +130,142 @@ export function NowPlayingModal({
   onToggleShuffle,
   onCycleRepeat,
   onToggleFavorite,
-  onVolumeChange,
   onPlaybackRateChange,
   onSleepTimerChange,
+  onCycleAudioChannel,
+  onChangeVisualizerStyle,
+  onToggleBlurBg,
+  onToggleLyricsAutoScroll,
   onOpenAddTo,
   onOpenEQ,
+  onOpenThemes,
+  onOpenInfo,
   onPlayTrack,
+  onShareTrack,
+  onFileTransfer,
+  onDeleteTrack,
+  onChangeCoverFile,
+  onResetCover,
+  onSaveMetadata,
+  onExportRingtone,
+  onFeedback,
+  backInterceptRef,
+  onNestedDepthChange,
 }: NowPlayingModalProps) {
-  const [showQueue, setShowQueue] = useState(false);
-  const [showVisualizer, setShowVisualizer] = useState(false);
+  const [centerMode, setCenterMode] = useState<'art' | 'lyrics' | 'queue'>('art');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [smartEditorOpen, setSmartEditorOpen] = useState(false);
+  const [ringtoneOpen, setRingtoneOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [palette, setPalette] = useState<ArtworkPalette>(() =>
+    buildPaletteFromHex(track?.dominantColor || accent)
+  );
+
+  const coverPickerRef = useRef<HTMLInputElement | null>(null);
+  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+
+  // Extract dynamic background color palette from song's real DP whenever track or cover changes
+  useEffect(() => {
+    let cancelled = false;
+    if (!track) return;
+
+    if (track.dominantColor) {
+      setPalette(buildPaletteFromHex(track.dominantColor));
+    }
+
+    if (track.artworkUrl) {
+      extractPaletteFromImage(track.artworkUrl).then((pal) => {
+        if (!cancelled) setPalette(pal);
+      });
+    } else if (!track.dominantColor) {
+      setPalette(buildPaletteFromHex(accent));
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [track?.id, track?.artworkUrl, track?.dominantColor, accent]);
+
+  // Serial Escape / Back handler closes topmost nested overlay step-by-step
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (smartEditorOpen) setSmartEditorOpen(false);
+      else if (ringtoneOpen) setRingtoneOpen(false);
+      else if (settingsOpen) setSettingsOpen(false);
+      else if (moreOpen) setMoreOpen(false);
+      else if (centerMode !== 'art') setCenterMode('art');
+      else onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose, moreOpen, smartEditorOpen, ringtoneOpen, settingsOpen, centerMode]);
+
+  // Register nested overlays with parent App's single serial Back stack
+  const nestedDepth =
+    (centerMode !== 'art' ? 1 : 0) +
+    (moreOpen ? 1 : 0) +
+    (smartEditorOpen ? 1 : 0) +
+    (ringtoneOpen ? 1 : 0) +
+    (settingsOpen ? 1 : 0);
+
+  useEffect(() => {
+    if (!backInterceptRef) return;
+    if (!open) {
+      backInterceptRef.current = null;
+      return;
+    }
+    backInterceptRef.current = () => {
+      if (smartEditorOpen) {
+        setSmartEditorOpen(false);
+        return true;
+      }
+      if (ringtoneOpen) {
+        setRingtoneOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (moreOpen) {
+        setMoreOpen(false);
+        return true;
+      }
+      if (centerMode !== 'art') {
+        setCenterMode('art');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      backInterceptRef.current = null;
+    };
+  }, [open, backInterceptRef, smartEditorOpen, ringtoneOpen, settingsOpen, moreOpen, centerMode]);
+
+  useEffect(() => {
+    onNestedDepthChange?.(open ? nestedDepth : 0);
+  }, [open, nestedDepth, onNestedDepthChange]);
+
+  const parsedLyrics = useMemo(() => parseLyrics(lyrics), [lyrics]);
+
+  const activeLyricIndex = useMemo(() => {
+    if (!parsedLyrics.isSynced) return -1;
+    let idx = -1;
+    for (let i = 0; i < parsedLyrics.lines.length; i++) {
+      const t = parsedLyrics.lines[i].time;
+      if (t !== null && currentTime >= t - 0.15) idx = i;
+      else break;
+    }
+    return idx;
+  }, [parsedLyrics, currentTime]);
+
+  useEffect(() => {
+    if (centerMode === 'lyrics' && lyricsAutoScroll && activeLyricRef.current) {
+      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeLyricIndex, centerMode, lyricsAutoScroll]);
 
   if (!open || !track) return null;
 
@@ -112,70 +281,116 @@ export function NowPlayingModal({
     onSleepTimerChange(SLEEP_OPTIONS[(idx + 1) % SLEEP_OPTIONS.length]);
   };
 
+  const cycleModeButton = () => {
+    if (!shuffle && repeat === 'off') onCycleRepeat(); // -> all
+    else if (!shuffle && repeat === 'all') onCycleRepeat(); // -> one
+    else if (!shuffle && repeat === 'one') {
+      onCycleRepeat(); // -> off
+      onToggleShuffle(); // -> shuffle
+    } else {
+      onToggleShuffle(); // -> off
+    }
+  };
+
+  const handleSpectrumCycle = () => {
+    const idx = VIS_ORDER.indexOf(visualizerStyle);
+    const next = VIS_ORDER[(idx + 1) % VIS_ORDER.length];
+    onChangeVisualizerStyle(next);
+  };
+
+  const bgGradient = blurBg
+    ? `linear-gradient(180deg, ${palette.bgTop} 0%, ${palette.bgMid} 52%, ${palette.bgBottom} 100%)`
+    : 'linear-gradient(180deg, #161618 0%, #0d0d0f 100%)';
+
+  const visAccent = blurBg ? palette.accent : accent;
+  const visSoft = blurBg ? palette.accentSoft : accentSoft;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col animate-sheet-up overflow-hidden"
-      style={{ backgroundColor: 'var(--bg-canvas)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Now Playing"
+      className="fixed inset-0 z-50 flex flex-col animate-sheet-up overflow-hidden text-white transition-[background] duration-700 ease-out"
+      style={{ background: bgGradient }}
     >
-      {/* Ambient radial glow backdrop */}
+      {/* Hidden device DP picker */}
+      <input
+        ref={coverPickerRef}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) await onChangeCoverFile(track.id, f);
+        }}
+      />
+
+      {/* Subtle atmospheric radial depth over DP color */}
       {blurBg && (
         <div
-          className="pointer-events-none absolute inset-0 opacity-30"
+          className="pointer-events-none absolute inset-0 opacity-35 transition-all duration-700"
           style={{
-            background: `radial-gradient(circle at 50% 24%, ${accent} 0%, transparent 58%)`,
+            background: `radial-gradient(circle at 50% 28%, ${palette.accent}33 0%, transparent 62%)`,
           }}
         />
       )}
 
       {/* Top Bar */}
-      <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-4 pb-2 shrink-0">
+      <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-3.5 pb-1 shrink-0">
         <button
           type="button"
           onClick={onClose}
-          className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
+          className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer"
           aria-label="Close now playing"
         >
-          <ChevronDown className="w-6 h-6 text-[var(--text-primary)]" />
+          <ChevronDown className="w-6 h-6 text-white/90" />
         </button>
 
         <div className="text-center min-w-0 px-2">
-          <div className="text-[11px] text-[var(--text-secondary)]">Now Playing</div>
-          <div className="text-xs font-medium text-[var(--text-primary)] truncate max-w-[180px] sm:max-w-[300px]">
-            {track.folderName}
+          <div className="text-[10px] uppercase tracking-[0.18em] text-white/55 font-medium">
+            Playing From
+          </div>
+          <div className="text-xs font-semibold text-white/90 truncate max-w-[180px] sm:max-w-[300px]">
+            {track.album || track.folderName}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowQueue((prev) => !prev)}
-          className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors"
-          style={{
-            backgroundColor: showQueue ? 'var(--accent)' : 'transparent',
-            color: showQueue ? 'var(--accent-ink)' : 'var(--text-primary)',
-          }}
-          aria-label="Toggle queue"
-        >
-          <ListMusic className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setCenterMode((m) => (m === 'lyrics' ? 'art' : 'lyrics'))}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              centerMode === 'lyrics' ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'
+            }`}
+            aria-label="Toggle lyrics"
+            title="Lyrics"
+          >
+            <AlignLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setCenterMode((m) => (m === 'queue' ? 'art' : 'queue'))}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              centerMode === 'queue' ? 'bg-white text-black' : 'text-white/80 hover:bg-white/10'
+            }`}
+            aria-label="Toggle queue"
+            title="Up Next Queue"
+          >
+            <ListMusic className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
-      {/* Main Content */}
-      <div className="relative z-10 flex-1 overflow-y-auto sd-scroll px-6 sm:px-10 py-4 flex flex-col items-center justify-center">
-        {showQueue ? (
-          <div className="w-full max-w-xl h-full flex flex-col">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+      {/* Main Content Container */}
+      <div className="relative z-10 flex-1 flex flex-col justify-between max-w-md w-full mx-auto px-6 pb-5 pt-1 overflow-hidden">
+        {/* Center Hero: Real Song DP / Lyrics / Queue */}
+        <div className="flex-1 flex flex-col items-center justify-center min-h-0 overflow-hidden py-1">
+          {centerMode === 'queue' ? (
+            <div className="w-full h-full max-h-[380px] rounded-3xl bg-black/25 backdrop-blur-md border border-white/10 p-3.5 overflow-y-auto space-y-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 px-2 pb-1.5">
                 Up Next ({queue.length})
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowQueue(false)}
-                className="text-xs font-medium text-[var(--accent)]"
-              >
-                Show Artwork
-              </button>
-            </div>
-            <div className="space-y-1.5 pb-6">
+              </div>
               {queue.map((item) => {
                 const active = item.id === track.id;
                 return (
@@ -183,286 +398,376 @@ export function NowPlayingModal({
                     key={item.id}
                     type="button"
                     onClick={() => onPlayTrack(item)}
-                    className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left transition-colors hover:bg-[var(--bg-hover)]"
-                    style={{
-                      backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                    }}
+                    className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors cursor-pointer ${
+                      active ? 'bg-white/15' : 'hover:bg-white/10'
+                    }`}
                   >
                     <ArtworkTile
                       track={item}
-                      size={46}
-                      shape={artworkShape}
+                      size={42}
+                      shape="rounded"
                       isCurrent={active}
-                      accent={accent}
+                      showPlayBadge={false}
+                      accent={visAccent}
                     />
                     <div className="min-w-0 flex-1">
-                      <div
-                        className="text-sm font-medium truncate"
-                        style={{ color: active ? 'var(--accent)' : 'var(--text-primary)' }}
-                      >
+                      <div className={`text-sm truncate ${active ? 'font-bold text-white' : 'text-white/90'}`}>
                         {item.title}
                       </div>
-                      <div className="text-xs text-[var(--text-secondary)] truncate">
-                        {item.artist}
-                      </div>
+                      <div className="text-xs text-white/55 truncate">{item.artist}</div>
                     </div>
-                    <span className="text-xs font-mono-num text-[var(--text-muted)]">
+                    <span className="text-[11px] font-mono-num text-white/50">
                       {formatTime(item.duration)}
                     </span>
                   </button>
                 );
               })}
             </div>
-          </div>
-        ) : (
-          <div className="w-full max-w-md flex flex-col items-center">
-            {/* Artwork / Live Visualizer Stage */}
-            <div className="w-full max-w-[300px] sm:max-w-[330px] aspect-square flex items-center justify-center mb-6 relative">
-              {showVisualizer ? (
-                <div
-                  className="w-full h-full rounded-3xl p-6 flex flex-col justify-center items-center border"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
+          ) : centerMode === 'lyrics' ? (
+            <div className="w-full h-full max-h-[380px] rounded-3xl bg-black/22 backdrop-blur-md border border-white/10 px-5 py-6 overflow-y-auto flex flex-col">
+              <div className="flex items-center justify-between mb-4 shrink-0">
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/60 flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5" />
+                  {parsedLyrics.isSynced ? 'Synced Lyrics' : 'Lyrics'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSmartEditorOpen(true)}
+                  className="text-[11px] font-semibold text-white/80 hover:text-white underline underline-offset-2 cursor-pointer"
                 >
-                  <VisualizerCanvas
-                    isPlaying={isPlaying}
-                    style={visualizerStyle}
-                    accent={accent}
-                    accentSoft={accentSoft}
-                    height={180}
-                  />
-                  <span className="text-xs text-[var(--text-secondary)] mt-4">
-                    Real-time spectrum
-                  </span>
+                  {parsedLyrics.lines.length > 0 ? 'Edit' : 'Add / Import .lrc'}
+                </button>
+              </div>
+              {parsedLyrics.lines.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 py-8">
+                  <FileText className="w-10 h-10 text-white/25" />
+                  <div className="text-sm font-semibold text-white/80">No lyrics found in this song</div>
+                  <p className="text-xs text-white/50 max-w-[230px]">
+                    Embedded ID3/FLAC/M4A lyrics load automatically, or add your own `.lrc` / text lyrics.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSmartEditorOpen(true)}
+                    className="px-4 py-2 rounded-full bg-white text-black text-xs font-bold cursor-pointer hover:bg-white/90"
+                  >
+                    Add Lyrics
+                  </button>
                 </div>
               ) : (
-                <div
-                  className={`transition-transform duration-500 shadow-2xl ${
-                    artworkShape === 'circle' ? 'rounded-full' : artworkShape === 'sharp' ? 'rounded-xl' : 'rounded-[32px]'
-                  } ${artworkShape === 'circle' && isPlaying ? 'spin-slow' : ''}`}
-                  style={{
-                    boxShadow: `0 24px 60px -15px rgba(0,0,0,0.65), 0 0 48px -20px ${accent}`,
-                  }}
-                >
-                  <ArtworkTile
-                    track={track}
-                    size={280}
-                    shape={artworkShape}
-                    showPlayBadge={false}
-                    accent={accent}
-                    className="!w-[260px] !h-[260px] sm:!w-[300px] sm:!h-[300px]"
-                  />
+                <div className="space-y-3 pb-10">
+                  {parsedLyrics.lines.map((line, i) => {
+                    const isActive = parsedLyrics.isSynced && i === activeLyricIndex;
+                    const isPast = parsedLyrics.isSynced && activeLyricIndex >= 0 && i < activeLyricIndex;
+                    return (
+                      <button
+                        key={`${i}-${line.time ?? 'p'}`}
+                        ref={isActive ? activeLyricRef : null}
+                        type="button"
+                        onClick={() => {
+                          if (line.time !== null) onSeek(line.time);
+                        }}
+                        className={`block w-full text-left transition-all duration-300 leading-snug ${
+                          line.time !== null ? 'cursor-pointer' : 'cursor-default'
+                        } ${
+                          isActive
+                            ? 'text-[22px] font-extrabold text-white scale-[1.01] origin-left'
+                            : isPast
+                              ? 'text-[16px] font-semibold text-white/40 hover:text-white/70'
+                              : 'text-[17px] font-semibold text-white/65 hover:text-white/90'
+                        }`}
+                      >
+                        {line.text}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
-
-            {/* Track Info & Quick Actions */}
-            <div className="w-full flex items-center justify-between gap-3 mb-5">
-              <div className="min-w-0 flex-1">
-                <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] truncate">
-                  {track.title}
-                </h2>
-                <p className="text-sm text-[var(--text-secondary)] truncate mt-0.5">
-                  {track.artist} · {track.format}
-                </p>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenAddTo(track)}
-                  className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  aria-label="Add to playlist"
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center min-h-0">
+              {/* Large Rounded Square Song DP — scales cleanly with viewport height */}
+              <div className="relative group max-h-full max-w-[300px] aspect-square h-full w-auto">
+                <div
+                  className={`w-full h-full overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
+                    artworkShape === 'circle'
+                      ? 'rounded-full'
+                      : artworkShape === 'sharp'
+                        ? 'rounded-lg'
+                        : 'rounded-[26px]'
+                  }`}
                 >
-                  <Plus className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleFavorite(track.id)}
-                  className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
-                  aria-label={track.isFavorite ? 'Remove favorite' : 'Add to favorites'}
-                >
-                  <Heart
-                    className="w-5 h-5"
-                    style={{
-                      color: track.isFavorite ? 'var(--accent)' : 'var(--text-secondary)',
-                      fill: track.isFavorite ? 'var(--accent)' : 'transparent',
-                    }}
+                  <ArtworkTile
+                    track={track}
+                    size={300}
+                    shape={artworkShape}
+                    showPlayBadge={false}
+                    accent={visAccent}
+                    className="!w-full !h-full"
                   />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => coverPickerRef.current?.click()}
+                  title="Change song DP from device"
+                  aria-label="Change song cover image"
+                  className="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold flex items-center gap-1.5 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Change DP</span>
                 </button>
               </div>
             </div>
+          )}
+        </div>
 
-            {/* Seek Slider */}
-            <div className="w-full space-y-2 mb-5">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(duration, 1)}
-                step={0.1}
-                value={Math.min(currentTime, Math.max(duration, 1))}
-                onChange={(e) => onSeek(parseFloat(e.target.value))}
-                className="sd-slider w-full"
-                aria-label="Seek position"
-                style={{
-                  background: `linear-gradient(to right, var(--accent) ${progress}%, var(--bg-elevated) ${progress}%)`,
-                  height: 4,
-                  borderRadius: 9999,
-                }}
-              />
-              <div className="flex items-center justify-between text-xs font-mono-num text-[var(--text-secondary)]">
-                <span>{formatTime(currentTime)}</span>
-                <span>{formatTime(duration)}</span>
+        {/* Bottom Player Controls Stack (Exact Match to Reference Screenshots!) */}
+        <div className="relative z-10 shrink-0 pt-3 space-y-3.5">
+          {/* Spectrum Style Switcher + Equalizer Active Icon Only */}
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={handleSpectrumCycle}
+                aria-label="Switch spectrum visualizer style"
+                title="Switch spectrum visualizer style"
+                className="w-10 h-10 rounded-full bg-gradient-to-br from-fuchsia-500 via-purple-500 to-indigo-500 hover:brightness-110 active:scale-95 shadow-lg shadow-purple-950/50 flex items-center justify-center transition-all cursor-pointer ring-1 ring-white/25 shrink-0"
+              >
+                <AudioLines className="w-[19px] h-[19px] text-white" />
+              </button>
+              {eqActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenEQ();
+                  }}
+                  aria-label="Equalizer active"
+                  title={`Equalizer active (${eqPresetName}) — tap to edit`}
+                  className="p-1.5 flex items-center justify-center cursor-pointer shrink-0 transition-transform hover:scale-110 active:scale-95"
+                  style={{ color: accent }}
+                >
+                  <SlidersHorizontal className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+
+            {parsedLyrics.lines.length > 0 && centerMode !== 'lyrics' && (
+              <button
+                type="button"
+                onClick={() => setCenterMode('lyrics')}
+                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/18 text-[11px] font-medium text-white/80 cursor-pointer shrink-0"
+              >
+                Lyrics
+              </button>
+            )}
+          </div>
+
+          {/* Live Unique Audio Spectrum Output (Always Active) */}
+          <div className="rounded-2xl bg-black/22 backdrop-blur-sm border border-white/10 px-3 py-1.5 overflow-hidden">
+            <VisualizerCanvas
+              isPlaying={isPlaying}
+              style={visualizerStyle}
+              accent={visAccent}
+              accentSoft={visSoft}
+              height={70}
+            />
+          </div>
+
+          {/* Song Title, Real Artist Name & Outlined Circular Heart Button */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-[23px] sm:text-[26px] font-extrabold text-white leading-tight truncate">
+                {track.title}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSmartEditorOpen(true)}
+                className="text-[14px] text-white/60 hover:text-white/85 truncate mt-1 block max-w-full text-left cursor-pointer"
+                title="Tap to edit song title, artist, DP, or lyrics"
+              >
+                {track.artist || 'Unknown Artist'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(track.id)}
+              aria-label={track.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                track.isFavorite
+                  ? 'border-white/60 bg-white/15 text-rose-400'
+                  : 'border-white/30 bg-transparent text-white/85 hover:border-white/60'
+              }`}
+            >
+              <Heart className={`w-[19px] h-[19px] ${track.isFavorite ? 'fill-current' : ''}`} />
+            </button>
+          </div>
+
+          {/* Sleek Minimalist White Pill Seek Bar */}
+          <div className="space-y-2">
+            <div className="relative h-5 flex items-center">
+              <div className="w-full h-[5px] rounded-full bg-white/25 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-white transition-[width] duration-100"
+                  style={{ width: `${progress}%` }}
+                />
               </div>
-            </div>
-
-            {/* Primary Transport Controls */}
-            <div className="w-full flex items-center justify-between max-w-[340px] mb-6">
-              <button
-                type="button"
-                onClick={onToggleShuffle}
-                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: shuffle ? 'var(--accent)' : 'var(--text-secondary)' }}
-                aria-label="Toggle shuffle"
-              >
-                <Shuffle className="w-5 h-5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={onPrev}
-                className="min-w-[52px] min-h-[52px] rounded-full flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                aria-label="Previous track"
-              >
-                <SkipBack className="w-6 h-6 fill-current" />
-              </button>
-
-              <button
-                type="button"
-                onClick={onTogglePlay}
-                className="w-[68px] h-[68px] rounded-full flex items-center justify-center shadow-xl active:scale-95 transition-transform"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-ink)',
-                }}
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-              >
-                {isPlaying ? (
-                  <Pause className="w-7 h-7 fill-current" />
-                ) : (
-                  <Play className="w-7 h-7 fill-current translate-x-0.5" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onNext}
-                className="min-w-[52px] min-h-[52px] rounded-full flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-                aria-label="Next track"
-              >
-                <SkipForward className="w-6 h-6 fill-current" />
-              </button>
-
-              <button
-                type="button"
-                onClick={onCycleRepeat}
-                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: repeat !== 'off' ? 'var(--accent)' : 'var(--text-secondary)' }}
-                aria-label="Cycle repeat mode"
-              >
-                {repeat === 'one' ? (
-                  <Repeat1 className="w-5 h-5" />
-                ) : (
-                  <Repeat className="w-5 h-5" />
-                )}
-              </button>
-            </div>
-
-            {/* Volume */}
-            <div className="w-full max-w-[320px] flex items-center gap-3 mb-6">
-              <button
-                type="button"
-                onClick={() => onVolumeChange(volume > 0 ? 0 : 0.85)}
-                className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                aria-label={volume === 0 ? 'Unmute' : 'Mute'}
-              >
-                {volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
+              <div
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-3.5 rounded-full bg-white shadow-md"
+                style={{ left: `${progress}%` }}
+              />
               <input
                 type="range"
                 min={0}
-                max={1}
-                step={0.01}
-                value={volume}
-                onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-                className="sd-slider flex-1"
-                aria-label="Volume"
-                style={{
-                  background: `linear-gradient(to right, var(--accent) ${volume * 100}%, var(--bg-elevated) ${volume * 100}%)`,
-                  height: 4,
-                  borderRadius: 9999,
-                }}
+                max={Math.max(1, duration)}
+                step={0.1}
+                value={Math.min(currentTime, Math.max(1, duration))}
+                onChange={(e) => onSeek(parseFloat(e.target.value))}
+                aria-label="Seek track position"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               />
-              <span className="text-xs font-mono-num text-[var(--text-secondary)] w-8 text-right">
-                {Math.round(volume * 100)}
-              </span>
             </div>
-
-            {/* Utility Controls Bar */}
-            <div className="w-full max-w-[360px] grid grid-cols-4 gap-2">
-              <button
-                type="button"
-                onClick={() => setShowVisualizer((v) => !v)}
-                className="min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors"
-                style={{
-                  backgroundColor: showVisualizer ? 'var(--accent)' : 'var(--bg-elevated)',
-                  color: showVisualizer ? 'var(--accent-ink)' : 'var(--text-secondary)',
-                }}
-              >
-                <AudioWaveform className="w-4 h-4" />
-                <span>Visual</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenEQ();
-                }}
-                className="min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-                <span>EQ</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={nextSpeed}
-                className="min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <span className="font-mono-num font-semibold text-xs leading-4">
-                  {playbackRate}x
-                </span>
-                <span>Speed</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={nextSleep}
-                className="min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors"
-                style={{
-                  backgroundColor: sleepTimerMinutes ? 'var(--accent)' : 'var(--bg-elevated)',
-                  color: sleepTimerMinutes ? 'var(--accent-ink)' : 'var(--text-secondary)',
-                }}
-              >
-                <Timer className="w-4 h-4" />
-                <span>{sleepTimerMinutes ? `${sleepTimerMinutes}m` : 'Sleep'}</span>
-              </button>
+            <div className="flex items-center justify-between text-[12px] font-mono-num text-white/65">
+              <span>{formatTime(currentTime)}</span>
+              <span>{formatTime(duration)}</span>
             </div>
           </div>
-        )}
+
+          {/* Bottom Transport Row: Repeat/Shuffle | Prev | White Play/Pause | Next | 3-Dot More */}
+          <div className="flex items-center justify-between pt-1">
+            <button
+              type="button"
+              onClick={cycleModeButton}
+              aria-label={`Playback mode: ${shuffle ? 'shuffle' : repeat}`}
+              title={
+                shuffle
+                  ? 'Shuffle ON'
+                  : repeat === 'one'
+                    ? 'Repeat One'
+                    : repeat === 'all'
+                      ? 'Repeat All'
+                      : 'Repeat Off'
+              }
+              className={`w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer ${
+                shuffle || repeat !== 'off' ? 'text-white' : 'text-white/55'
+              }`}
+            >
+              {shuffle ? (
+                <Shuffle className="w-[22px] h-[22px]" />
+              ) : repeat === 'one' ? (
+                <Repeat1 className="w-[22px] h-[22px]" />
+              ) : (
+                <Repeat className="w-[22px] h-[22px]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onPrev}
+              aria-label="Previous track"
+              className="w-12 h-12 rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+            >
+              <SkipBack className="w-8 h-8 fill-white" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="w-16 h-16 rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+            >
+              {isPlaying ? (
+                <Pause className="w-11 h-11 fill-white" />
+              ) : (
+                <Play className="w-11 h-11 fill-white translate-x-0.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onNext}
+              aria-label="Next track"
+              className="w-12 h-12 rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+            >
+              <SkipForward className="w-8 h-8 fill-white" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMoreOpen(true)}
+              aria-label="More options"
+              title="More options"
+              className="w-11 h-11 rounded-full flex items-center justify-center text-white/85 hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <MoreVertical className="w-[22px] h-[22px]" />
+            </button>
+          </div>
+        </div>
       </div>
+
+      {/* 3-Dot More Options Bottom Sheet */}
+      <PlayerMoreSheet
+        open={moreOpen}
+        track={track}
+        sleepTimerMinutes={sleepTimerMinutes}
+        playbackRate={playbackRate}
+        audioChannel={audioChannel}
+        onClose={() => setMoreOpen(false)}
+        onOpenEQ={() => {
+          onClose();
+          onOpenEQ();
+        }}
+        onCycleSleepTimer={nextSleep}
+        onCycleSpeed={nextSpeed}
+        onShare={() => onShareTrack(track)}
+        onCycleAudioChannel={onCycleAudioChannel}
+        onFileTransfer={() => onFileTransfer(track)}
+        onOpenAddTo={() => onOpenAddTo(track)}
+        onOpenSmartEditor={() => setSmartEditorOpen(true)}
+        onOpenRingtone={() => setRingtoneOpen(true)}
+        onOpenInfo={() => onOpenInfo(track)}
+        onOpenFeedback={() => onFeedback(track)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onDelete={() => {
+          onClose();
+          onDeleteTrack(track.id);
+        }}
+      />
+
+      {/* Smart Editor Modal (Title / Artist / Album / Change DP / Edit or Import Lyrics) */}
+      <SmartEditorModal
+        open={smartEditorOpen}
+        track={track}
+        initialLyrics={lyrics}
+        onClose={() => setSmartEditorOpen(false)}
+        onSave={(updates) => onSaveMetadata(track.id, updates)}
+        onChangeCoverFile={(file) => onChangeCoverFile(track.id, file)}
+        onResetCover={() => onResetCover(track.id)}
+      />
+
+      {/* Ringtone Maker Modal */}
+      <RingtoneModal
+        open={ringtoneOpen}
+        track={track}
+        duration={duration}
+        onClose={() => setRingtoneOpen(false)}
+        onExportRingtone={(startSec, lengthSec) => onExportRingtone(track, startSec, lengthSec)}
+      />
+
+      {/* Player Settings Modal */}
+      <PlayerSettingsModal
+        open={settingsOpen}
+        visualizerStyle={visualizerStyle}
+        blurBg={blurBg}
+        lyricsAutoScroll={lyricsAutoScroll}
+        onClose={() => setSettingsOpen(false)}
+        onChangeVisualizer={onChangeVisualizerStyle}
+        onToggleBlurBg={onToggleBlurBg}
+        onToggleAutoScroll={onToggleLyricsAutoScroll}
+        onOpenThemes={() => {
+          onClose();
+          onOpenThemes();
+        }}
+      />
     </div>
   );
 }

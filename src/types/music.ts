@@ -2,12 +2,13 @@ export type ViewTab = 'all' | 'playlists' | 'folders' | 'equalizer' | 'themes';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-export type SortField = 'addedAt' | 'title' | 'artist' | 'duration' | 'folder';
+export type SortField = 'addedAt' | 'title' | 'artist' | 'duration' | 'folder' | 'size' | 'playCount' | 'manual';
 export type SortDirection = 'asc' | 'desc';
 
 export type EmblemStyle = 'cassette' | 'dual-reel' | 'folder';
 export type ArtworkShape = 'rounded' | 'circle' | 'sharp';
-export type VisualizerStyle = 'bars' | 'mirror' | 'wave';
+export type VisualizerStyle = 'aurora' | 'orbital' | 'bars' | 'mirror' | 'wave';
+export type AudioChannelMode = 'stereo' | 'mono' | 'swap' | 'left' | 'right';
 export type RowDensity = 'comfortable' | 'compact';
 
 export interface Track {
@@ -30,6 +31,9 @@ export interface Track {
   synthPreset?: string; // for built-in playable starter tracks
   badgeText?: string; // e.g. "MV" or "HQ"
   hasBlob?: boolean;
+  hasCustomCover?: boolean;
+  hasLyrics?: boolean;
+  dominantColor?: string;
   playCount?: number;
 }
 
@@ -102,7 +106,7 @@ export interface ThemeConfig {
 export interface FilterState {
   onlyFavorites: boolean;
   onlyLocal: boolean;
-  minDuration: number; // 0 | 30 | 60 | 180 seconds
+  minDuration: number; // 0 | 20 | 60 | 180 seconds
   showFilteredOut: boolean;
 }
 

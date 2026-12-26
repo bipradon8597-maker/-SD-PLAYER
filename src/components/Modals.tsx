@@ -281,7 +281,6 @@ export function AddToSheet({
   onAddToPlaylist,
   onMoveToFolder,
   onCreatePlaylist,
-  onCreateFolder,
 }: {
   open: boolean;
   trackIds: string[];
@@ -291,7 +290,6 @@ export function AddToSheet({
   onAddToPlaylist: (playlistId: string, trackIds: string[]) => void;
   onMoveToFolder: (folderId: string, trackIds: string[]) => void;
   onCreatePlaylist: () => void;
-  onCreateFolder: () => void;
 }) {
   const [section, setSection] = useState<'playlist' | 'folder'>('playlist');
   const customPlaylists = playlists.filter((p) => !p.systemType || p.systemType === 'favorites');
@@ -369,33 +367,28 @@ export function AddToSheet({
           </div>
         ) : (
           <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onCreateFolder();
-              }}
-              className="w-full min-h-[48px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-[var(--accent)] hover:bg-[var(--bg-elevated)]"
-            >
-              <FolderPlus className="w-5 h-5" />
-              Create New Folder
-            </button>
-            {folders.map((folder) => (
-              <button
-                key={folder.id}
-                type="button"
-                onClick={() => {
-                  onMoveToFolder(folder.id, trackIds);
-                  onClose();
-                }}
-                className="w-full min-h-[48px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-elevated)] text-left"
-              >
-                <Folder className="w-5 h-5 text-[var(--accent)]" />
-                <span className="text-sm font-medium text-[var(--text-primary)] truncate">
-                  {folder.name}
-                </span>
-              </button>
-            ))}
+            {folders.length === 0 ? (
+              <p className="text-sm text-[var(--text-secondary)] text-center py-6">
+                No folders yet. Import a folder from your device first.
+              </p>
+            ) : (
+              folders.map((folder) => (
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => {
+                    onMoveToFolder(folder.id, trackIds);
+                    onClose();
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-elevated)] text-left"
+                >
+                  <Folder className="w-5 h-5 text-[var(--accent)]" />
+                  <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                    {folder.name}
+                  </span>
+                </button>
+              ))
+            )}
           </div>
         )}
       </div>
@@ -504,7 +497,10 @@ export function SortSheet({
     { id: 'title', label: 'Title' },
     { id: 'artist', label: 'Artist' },
     { id: 'duration', label: 'Duration' },
+    { id: 'size', label: 'Size' },
+    { id: 'playCount', label: 'Playback Record' },
     { id: 'folder', label: 'Folder' },
+    { id: 'manual', label: 'Sort Manually' },
   ];
 
   return (

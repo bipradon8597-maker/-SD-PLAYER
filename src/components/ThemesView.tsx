@@ -1,13 +1,11 @@
-import { Check, EyeOff, RotateCcw } from 'lucide-react';
+import { Check, EyeOff } from 'lucide-react';
 import {
   ArtworkShape,
-  EmblemStyle,
   RowDensity,
   ThemeConfig,
   VisualizerStyle,
 } from '../types/music';
 import { ACCENT_SWATCHES, THEME_PRESETS } from '../utils/defaults';
-import { EmblemLogo } from './EmblemLogo';
 
 interface ThemesViewProps {
   theme: ThemeConfig;
@@ -15,7 +13,6 @@ interface ThemesViewProps {
   hiddenCount: number;
   onChange: (next: ThemeConfig) => void;
   onOpenHiddenManager: () => void;
-  onResetLibrary: () => void;
 }
 
 export function ThemesView({
@@ -24,13 +21,12 @@ export function ThemesView({
   hiddenCount,
   onChange,
   onOpenHiddenManager,
-  onResetLibrary,
 }: ThemesViewProps) {
   return (
     <div className="space-y-6 pb-8 animate-fade-in">
       <div>
         <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-          Themes & Customization
+          Settings &amp; Themes
         </h2>
         <p className="text-sm text-[var(--text-secondary)] mt-0.5">
           Personalize colors, emblem badges, artwork shapes, and visualizer style
@@ -165,70 +161,6 @@ export function ThemesView({
         </div>
       </section>
 
-      {/* Emblem Logo Picker */}
-      <section
-        className="rounded-3xl p-5 border space-y-4"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">Header Emblem Badge</h3>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Choose which metallic [SD] PLAYER badge displays in the header
-            </p>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={theme.autoEmblemByTab}
-              onChange={(e) => onChange({ ...theme, autoEmblemByTab: e.target.checked })}
-              className="accent-[var(--accent)] w-4 h-4 rounded"
-            />
-            Match tab automatically
-          </label>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3">
-          {(
-            [
-              { id: 'cassette', label: 'Cassette Shield' },
-              { id: 'dual-reel', label: 'Dual Reel' },
-              { id: 'folder', label: 'Metal Folder' },
-            ] as { id: EmblemStyle; label: string }[]
-          ).map((item) => {
-            const active = !theme.autoEmblemByTab && theme.emblemStyle === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() =>
-                  onChange({
-                    ...theme,
-                    autoEmblemByTab: false,
-                    emblemStyle: item.id,
-                  })
-                }
-                className="rounded-2xl p-3 flex flex-col items-center gap-2 border transition-colors"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                }}
-              >
-                <div className="h-14 flex items-center justify-center">
-                  <EmblemLogo style={item.id} accent={activeAccent} size={46} />
-                </div>
-                <span className="text-xs font-medium text-[var(--text-primary)] truncate">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
       {/* Player & Layout Preferences */}
       <section
         className="rounded-3xl p-5 border grid grid-cols-1 sm:grid-cols-2 gap-5"
@@ -264,25 +196,33 @@ export function ThemesView({
         </div>
 
         {/* Visualizer Style */}
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 sm:col-span-2">
           <span className="text-sm font-semibold text-[var(--text-primary)] block">
             Visualizer Style
           </span>
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[var(--bg-elevated)]">
-            {(['bars', 'mirror', 'wave'] as VisualizerStyle[]).map((style) => {
-              const active = theme.visualizerStyle === style;
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[var(--bg-elevated)]">
+            {(
+              [
+                { id: 'aurora', label: 'Aurora' },
+                { id: 'orbital', label: 'Orbital' },
+                { id: 'bars', label: 'Prism' },
+                { id: 'mirror', label: 'Mirror' },
+                { id: 'wave', label: 'Wave' },
+              ] as { id: VisualizerStyle; label: string }[]
+            ).map((opt) => {
+              const active = theme.visualizerStyle === opt.id;
               return (
                 <button
-                  key={style}
+                  key={opt.id}
                   type="button"
-                  onClick={() => onChange({ ...theme, visualizerStyle: style })}
-                  className="flex-1 min-h-[36px] rounded-lg text-xs font-medium capitalize transition-colors"
+                  onClick={() => onChange({ ...theme, visualizerStyle: opt.id })}
+                  className="flex-1 min-w-[68px] min-h-[36px] rounded-lg text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--accent)' : 'transparent',
                     color: active ? 'var(--accent-ink)' : 'var(--text-secondary)',
                   }}
                 >
-                  {style}
+                  {opt.label}
                 </button>
               );
             })}
@@ -359,20 +299,6 @@ export function ThemesView({
         >
           <EyeOff className="w-4 h-4 text-[var(--text-secondary)]" />
           Filtered Out Tracks ({hiddenCount})
-        </button>
-
-        <button
-          type="button"
-          onClick={onResetLibrary}
-          className="min-h-[44px] px-4 rounded-xl border text-sm font-medium flex items-center gap-2 transition-colors"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <RotateCcw className="w-4 h-4" />
-          Clear Library
         </button>
       </section>
     </div>

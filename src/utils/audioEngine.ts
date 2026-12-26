@@ -1,9 +1,9 @@
-import { EQSettings } from '../types/music';
+import { AudioChannelMode, EQSettings } from '../types/music';
 import { EQ_FREQUENCIES } from './defaults';
 
 /**
  * Real Web Audio API graph attached to a singleton HTMLAudioElement.
- * Pipeline: audio -> source -> preamp -> 10 BiquadFilters -> bassShelf -> trebleShelf -> panner -> analyser -> destination
+ * Pipeline: audio -> source -> preamp -> 10 BiquadFilters -> bassShelf -> trebleShelf -> panner -> channelMatrix -> analyser -> destination
  */
 class AudioEngine {
   public audio: HTMLAudioElement;
@@ -14,9 +14,16 @@ class AudioEngine {
   private bassShelf: BiquadFilterNode | null = null;
   private trebleShelf: BiquadFilterNode | null = null;
   private panner: StereoPannerNode | null = null;
+  private splitter: ChannelSplitterNode | null = null;
+  private merger: ChannelMergerNode | null = null;
+  private gainLL: GainNode | null = null;
+  private gainLR: GainNode | null = null;
+  private gainRL: GainNode | null = null;
+  private gainRR: GainNode | null = null;
   public analyser: AnalyserNode | null = null;
   private initialized = false;
   private currentEQ: EQSettings | null = null;
+  private currentChannel: AudioChannelMode = 'stereo';
 
   constructor() {
     this.audio = new Audio();
@@ -73,7 +80,14 @@ class AudioEngine {
 
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 256;
-      this.analyser.smoothingTimeConstant = 0.82;
+      this.analyser.smoothingTimeConstant = 0.84;
+
+      this.splitter = this.ctx.createChannelSplitter(2);
+      this.merger = this.ctx.createChannelMerger(2);
+      this.gainLL = this.ctx.createGain();
+      this.gainLR = this.ctx.createGain();
+      this.gainRL = this.ctx.createGain();
+      this.gainRR = this.ctx.createGain();
 
       // Connect chain
       let node: AudioNode = this.source;
@@ -90,19 +104,111 @@ class AudioEngine {
 
       if (this.panner) {
         this.trebleShelf.connect(this.panner);
-        this.panner.connect(this.analyser);
+        this.panner.connect(this.splitter);
       } else {
-        this.trebleShelf.connect(this.analyser);
+        this.trebleShelf.connect(this.splitter);
       }
+
+      // Channel routing matrix (Stereo / Mono / Swap / Left / Right)
+      this.splitter.connect(this.gainLL, 0);
+      this.splitter.connect(this.gainLR, 0);
+      this.splitter.connect(this.gainRL, 1);
+      this.splitter.connect(this.gainRR, 1);
+      this.gainLL.connect(this.merger, 0, 0);
+      this.gainRL.connect(this.merger, 0, 0);
+      this.gainLR.connect(this.merger, 0, 1);
+      this.gainRR.connect(this.merger, 0, 1);
+      this.merger.connect(this.analyser);
 
       this.analyser.connect(this.ctx.destination);
       this.initialized = true;
 
+      this.applyChannelMode(this.currentChannel);
       if (this.currentEQ) {
         this.applyEQ(this.currentEQ);
       }
     } catch {
       // Fallback: audio still plays through standard HTMLAudioElement
+    }
+  }
+
+  public applyChannelMode(mode: AudioChannelMode): void {
+    this.currentChannel = mode;
+    if (!this.ctx || !this.gainLL || !this.gainLR || !this.gainRL || !this.gainRR) return;
+    const now = this.ctx.currentTime;
+    let ll = 1, lr = 0, rl = 0, rr = 1;
+    if (mode === 'mono') {
+      ll = 0.5; lr = 0.5; rl = 0.5; rr = 0.5;
+    } else if (mode === 'swap') {
+      ll = 0; lr = 1; rl = 1; rr = 0;
+    } else if (mode === 'left') {
+      ll = 1; lr = 1; rl = 0; rr = 0;
+    } else if (mode === 'right') {
+      ll = 0; lr = 0; rl = 1; rr = 1;
+    }
+    this.gainLL.gain.setTargetAtTime(ll, now, 0.02);
+    this.gainLR.gain.setTargetAtTime(lr, now, 0.02);
+    this.gainRL.gain.setTargetAtTime(rl, now, 0.02);
+    this.gainRR.gain.setTargetAtTime(rr, now, 0.02);
+  }
+
+  public async exportRingtoneWav(
+    sourceBlob: Blob,
+    startSec: number,
+    lengthSec: number
+  ): Promise<Blob> {
+    const arrayBuf = await sourceBlob.arrayBuffer();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const decodeCtx = new AudioCtx();
+    try {
+      const decoded = await decodeCtx.decodeAudioData(arrayBuf.slice(0));
+      const safeStart = Math.max(0, Math.min(decoded.duration - 0.5, startSec));
+      const safeLen = Math.max(1, Math.min(30, lengthSec, decoded.duration - safeStart));
+      const sr = decoded.sampleRate;
+      const startFrame = Math.floor(safeStart * sr);
+      const frameCount = Math.floor(safeLen * sr);
+      const numCh = Math.min(2, decoded.numberOfChannels);
+      const fadeSamples = Math.min(Math.floor(0.18 * sr), Math.floor(frameCount / 4));
+
+      const dataSize = frameCount * numCh * 2;
+      const buffer = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buffer);
+      const writeStr = (off: number, s: string) => {
+        for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numCh, true);
+      view.setUint32(24, sr, true);
+      view.setUint32(28, sr * numCh * 2, true);
+      view.setUint16(32, numCh * 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, dataSize, true);
+
+      const channels = Array.from({ length: numCh }, (_, c) => decoded.getChannelData(c));
+      let pos = 44;
+      for (let i = 0; i < frameCount; i++) {
+        let env = 1;
+        if (fadeSamples > 0 && i < fadeSamples) env = i / fadeSamples;
+        else if (fadeSamples > 0 && i >= frameCount - fadeSamples) {
+          env = (frameCount - i) / fadeSamples;
+        }
+        for (let c = 0; c < numCh; c++) {
+          const sample = Math.max(-1, Math.min(1, channels[c][startFrame + i] * env));
+          view.setInt16(pos, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+          pos += 2;
+        }
+      }
+      return new Blob([buffer], { type: 'audio/wav' });
+    } finally {
+      decodeCtx.close().catch(() => {});
     }
   }
 

@@ -1,9 +1,11 @@
 export function EqualizerBars({
   playing = true,
   size = 'md',
+  color,
 }: {
   playing?: boolean;
   size?: 'sm' | 'md';
+  color?: string;
 }) {
   const height = size === 'sm' ? 14 : 18;
   const width = size === 'sm' ? 2.5 : 3;
@@ -22,7 +24,7 @@ export function EqualizerBars({
             width,
             height: '100%',
             borderRadius: 9999,
-            backgroundColor: 'var(--accent)',
+            backgroundColor: color || 'var(--accent)',
             transformOrigin: 'bottom',
             transform: playing ? undefined : `scaleY(${[0.35, 0.65, 0.45, 0.55][idx - 1]})`,
           }}

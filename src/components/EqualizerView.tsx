@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { RotateCcw, Power, Volume2 } from 'lucide-react';
 import { EQSettings, VisualizerStyle } from '../types/music';
 import { DEFAULT_EQ, EQ_LABELS, EQ_PRESETS } from '../utils/defaults';
@@ -26,11 +27,25 @@ function VerticalFader({
 }) {
   // Normalize -12..+12 to 0..100%
   const pct = ((value + 12) / 24) * 100;
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+    };
+  }, []);
 
   const handlePointer = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
+    cleanupRef.current?.();
     const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
+    const pointerId = e.pointerId;
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {
+      // Ignore unsupported pointer capture
+    }
 
     const updateFromClientY = (clientY: number) => {
       const rect = target.getBoundingClientRect();
@@ -42,14 +57,23 @@ function VerticalFader({
     updateFromClientY(e.clientY);
 
     const onMove = (ev: PointerEvent) => updateFromClientY(ev.clientY);
-    const onUp = () => {
+    const cleanup = () => {
       target.removeEventListener('pointermove', onMove);
-      target.removeEventListener('pointerup', onUp);
-      target.removeEventListener('pointercancel', onUp);
+      target.removeEventListener('pointerup', cleanup);
+      target.removeEventListener('pointercancel', cleanup);
+      try {
+        if (target.hasPointerCapture(pointerId)) {
+          target.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+      if (cleanupRef.current === cleanup) cleanupRef.current = null;
     };
+    cleanupRef.current = cleanup;
     target.addEventListener('pointermove', onMove);
-    target.addEventListener('pointerup', onUp);
-    target.addEventListener('pointercancel', onUp);
+    target.addEventListener('pointerup', cleanup);
+    target.addEventListener('pointercancel', cleanup);
   };
 
   return (
@@ -129,6 +153,14 @@ export function EqualizerView({
   onResetToast,
 }: EqualizerViewProps) {
   const applyPreset = (name: string) => {
+    if (name === 'Normal') {
+      onChange({
+        ...DEFAULT_EQ,
+        enabled: false,
+        presetName: 'Normal',
+      });
+      return;
+    }
     const p = EQ_PRESETS[name];
     if (!p) return;
     onChange({
@@ -138,6 +170,8 @@ export function EqualizerView({
       bands: [...p.bands],
       bassBoost: p.bassBoost,
       trebleBoost: p.trebleBoost,
+      preamp: 0,
+      balance: 0,
     });
   };
 
@@ -232,7 +266,10 @@ export function EqualizerView({
         </div>
         <div className="flex flex-wrap gap-2">
           {Object.keys(EQ_PRESETS).map((name) => {
-            const active = eq.presetName === name && eq.enabled;
+            const active =
+              name === 'Normal'
+                ? !eq.enabled || eq.presetName === 'Normal'
+                : eq.enabled && eq.presetName === name;
             return (
               <button
                 key={name}
@@ -261,7 +298,11 @@ export function EqualizerView({
       >
         <div className="flex items-center justify-between mb-4 text-xs text-[var(--text-muted)]">
           <span>+12 dB</span>
-          <span>Hz Frequency Bands</span>
+          <span>
+            {!eq.enabled || eq.presetName === 'Normal'
+              ? 'Original File Audio (Normal — Bypassed)'
+              : 'Hz Frequency Bands'}
+          </span>
           <span>-12 dB</span>
         </div>
         <div className="grid grid-cols-10 gap-1 sm:gap-3 min-w-[320px]">
@@ -269,7 +310,7 @@ export function EqualizerView({
             <VerticalFader
               key={label}
               label={label}
-              value={eq.bands[i] ?? 0}
+              value={eq.enabled && eq.presetName !== 'Normal' ? (eq.bands[i] ?? 0) : 0}
               disabled={!eq.enabled}
               onChange={(val) => handleBandChange(i, val)}
             />
@@ -279,18 +320,24 @@ export function EqualizerView({
 
       {/* Tone Shaping Controls */}
       <div
-        className="rounded-3xl p-5 border grid grid-cols-1 sm:grid-cols-2 gap-6"
+        aria-disabled={!eq.enabled}
+        className={`rounded-3xl p-5 border grid grid-cols-1 sm:grid-cols-2 gap-6 transition-opacity ${
+          !eq.enabled ? 'opacity-40 pointer-events-none select-none' : ''
+        }`}
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)',
         }}
       >
         {/* Bass Boost */}
-        <label className="space-y-2.5 block">
+        <label className={`space-y-2.5 block ${!eq.enabled ? 'cursor-not-allowed' : ''}`}>
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-[var(--text-primary)]">Bass Boost</span>
-            <span className="font-mono-num text-xs text-[var(--accent)]">
-              +{eq.bassBoost} dB
+            <span
+              className="font-mono-num text-xs"
+              style={{ color: eq.enabled ? 'var(--accent)' : 'var(--text-muted)' }}
+            >
+              +{eq.enabled && eq.presetName !== 'Normal' ? eq.bassBoost : 0} dB
             </span>
           </div>
           <input
@@ -299,13 +346,15 @@ export function EqualizerView({
             max={12}
             step={0.5}
             disabled={!eq.enabled}
-            value={eq.bassBoost}
+            value={eq.enabled && eq.presetName !== 'Normal' ? eq.bassBoost : 0}
             onChange={(e) =>
               onChange({ ...eq, bassBoost: parseFloat(e.target.value), presetName: 'Custom' })
             }
             className="sd-slider w-full"
             style={{
-              background: `linear-gradient(to right, var(--accent) ${(eq.bassBoost / 12) * 100}%, var(--bg-elevated) ${(eq.bassBoost / 12) * 100}%)`,
+              background: eq.enabled
+                ? `linear-gradient(to right, var(--accent) ${((eq.presetName !== 'Normal' ? eq.bassBoost : 0) / 12) * 100}%, var(--bg-elevated) ${((eq.presetName !== 'Normal' ? eq.bassBoost : 0) / 12) * 100}%)`
+                : 'var(--bg-elevated)',
               height: 4,
               borderRadius: 9999,
             }}
@@ -313,11 +362,17 @@ export function EqualizerView({
         </label>
 
         {/* Treble Clarity */}
-        <label className="space-y-2.5 block">
+        <label className={`space-y-2.5 block ${!eq.enabled ? 'cursor-not-allowed' : ''}`}>
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-[var(--text-primary)]">Treble Clarity</span>
-            <span className="font-mono-num text-xs text-[var(--accent)]">
-              {eq.trebleBoost > 0 ? `+${eq.trebleBoost}` : eq.trebleBoost} dB
+            <span
+              className="font-mono-num text-xs"
+              style={{ color: eq.enabled ? 'var(--accent)' : 'var(--text-muted)' }}
+            >
+              {(() => {
+                const v = eq.enabled && eq.presetName !== 'Normal' ? eq.trebleBoost : 0;
+                return `${v > 0 ? `+${v}` : v} dB`;
+              })()}
             </span>
           </div>
           <input
@@ -326,13 +381,15 @@ export function EqualizerView({
             max={12}
             step={0.5}
             disabled={!eq.enabled}
-            value={eq.trebleBoost}
+            value={eq.enabled && eq.presetName !== 'Normal' ? eq.trebleBoost : 0}
             onChange={(e) =>
               onChange({ ...eq, trebleBoost: parseFloat(e.target.value), presetName: 'Custom' })
             }
             className="sd-slider w-full"
             style={{
-              background: `linear-gradient(to right, var(--accent) ${((eq.trebleBoost + 6) / 18) * 100}%, var(--bg-elevated) ${((eq.trebleBoost + 6) / 18) * 100}%)`,
+              background: eq.enabled
+                ? `linear-gradient(to right, var(--accent) ${(((eq.presetName !== 'Normal' ? eq.trebleBoost : 0) + 6) / 18) * 100}%, var(--bg-elevated) ${(((eq.presetName !== 'Normal' ? eq.trebleBoost : 0) + 6) / 18) * 100}%)`
+                : 'var(--bg-elevated)',
               height: 4,
               borderRadius: 9999,
             }}
@@ -340,14 +397,20 @@ export function EqualizerView({
         </label>
 
         {/* Preamp */}
-        <label className="space-y-2.5 block">
+        <label className={`space-y-2.5 block ${!eq.enabled ? 'cursor-not-allowed' : ''}`}>
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
               <Volume2 className="w-4 h-4 text-[var(--text-secondary)]" />
               Preamp Gain
             </span>
-            <span className="font-mono-num text-xs text-[var(--accent)]">
-              {eq.preamp > 0 ? `+${eq.preamp}` : eq.preamp} dB
+            <span
+              className="font-mono-num text-xs"
+              style={{ color: eq.enabled ? 'var(--accent)' : 'var(--text-muted)' }}
+            >
+              {(() => {
+                const v = eq.enabled && eq.presetName !== 'Normal' ? eq.preamp : 0;
+                return `${v > 0 ? `+${v}` : v} dB`;
+              })()}
             </span>
           </div>
           <input
@@ -356,11 +419,15 @@ export function EqualizerView({
             max={12}
             step={0.5}
             disabled={!eq.enabled}
-            value={eq.preamp}
-            onChange={(e) => onChange({ ...eq, preamp: parseFloat(e.target.value) })}
+            value={eq.enabled && eq.presetName !== 'Normal' ? eq.preamp : 0}
+            onChange={(e) =>
+              onChange({ ...eq, preamp: parseFloat(e.target.value), presetName: 'Custom' })
+            }
             className="sd-slider w-full"
             style={{
-              background: `linear-gradient(to right, var(--accent) ${((eq.preamp + 12) / 24) * 100}%, var(--bg-elevated) ${((eq.preamp + 12) / 24) * 100}%)`,
+              background: eq.enabled
+                ? `linear-gradient(to right, var(--accent) ${(((eq.presetName !== 'Normal' ? eq.preamp : 0) + 12) / 24) * 100}%, var(--bg-elevated) ${(((eq.presetName !== 'Normal' ? eq.preamp : 0) + 12) / 24) * 100}%)`
+                : 'var(--bg-elevated)',
               height: 4,
               borderRadius: 9999,
             }}
@@ -368,15 +435,17 @@ export function EqualizerView({
         </label>
 
         {/* Stereo Balance */}
-        <label className="space-y-2.5 block">
+        <label className={`space-y-2.5 block ${!eq.enabled ? 'cursor-not-allowed' : ''}`}>
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-[var(--text-primary)]">Stereo Balance</span>
-            <span className="font-mono-num text-xs text-[var(--accent)]">
-              {eq.balance === 0
-                ? 'Center'
-                : eq.balance < 0
-                ? `L ${Math.round(Math.abs(eq.balance) * 100)}%`
-                : `R ${Math.round(eq.balance * 100)}%`}
+            <span
+              className="font-mono-num text-xs"
+              style={{ color: eq.enabled ? 'var(--accent)' : 'var(--text-muted)' }}
+            >
+              {(() => {
+                const b = eq.enabled && eq.presetName !== 'Normal' ? eq.balance : 0;
+                return b === 0 ? 'Center' : b < 0 ? `L ${Math.round(Math.abs(b) * 100)}%` : `R ${Math.round(b * 100)}%`;
+              })()}
             </span>
           </div>
           <input
@@ -385,11 +454,15 @@ export function EqualizerView({
             max={1}
             step={0.05}
             disabled={!eq.enabled}
-            value={eq.balance}
-            onChange={(e) => onChange({ ...eq, balance: parseFloat(e.target.value) })}
+            value={eq.enabled && eq.presetName !== 'Normal' ? eq.balance : 0}
+            onChange={(e) =>
+              onChange({ ...eq, balance: parseFloat(e.target.value), presetName: 'Custom' })
+            }
             className="sd-slider w-full"
             style={{
-              background: `linear-gradient(to right, var(--accent) ${((eq.balance + 1) / 2) * 100}%, var(--bg-elevated) ${((eq.balance + 1) / 2) * 100}%)`,
+              background: eq.enabled
+                ? `linear-gradient(to right, var(--accent) ${(((eq.presetName !== 'Normal' ? eq.balance : 0) + 1) / 2) * 100}%, var(--bg-elevated) ${(((eq.presetName !== 'Normal' ? eq.balance : 0) + 1) / 2) * 100}%)`
+                : 'var(--bg-elevated)',
               height: 4,
               borderRadius: 9999,
             }}

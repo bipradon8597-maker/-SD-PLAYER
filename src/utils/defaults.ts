@@ -4,6 +4,7 @@ export const EQ_FREQUENCIES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16
 export const EQ_LABELS = ['31', '62', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
 
 export const EQ_PRESETS: Record<string, { bands: number[]; bassBoost: number; trebleBoost: number }> = {
+  Normal: { bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bassBoost: 0, trebleBoost: 0 },
   Flat: { bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bassBoost: 0, trebleBoost: 0 },
   'Bass Boost': { bands: [7, 6, 5, 3, 1, 0, 0, 1, 2, 2], bassBoost: 7, trebleBoost: 1 },
   Rock: { bands: [5, 4, 2, -1, -2, -1, 2, 4, 5, 5], bassBoost: 4, trebleBoost: 3 },
@@ -145,8 +146,8 @@ export const ACCENT_SWATCHES = [
 ];
 
 export const DEFAULT_EQ: EQSettings = {
-  enabled: true,
-  presetName: 'Flat',
+  enabled: false,
+  presetName: 'Normal',
   bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   preamp: 0,
   bassBoost: 0,
