@@ -11,7 +11,7 @@ const STORAGE_KEYS = {
   playlists: 'sd_player_playlists_v1',
   folders: 'sd_player_folders_v1',
   theme: 'sd_player_theme_v1',
-  eq: 'sd_player_eq_v1',
+  eq: 'sd_player_eq_v2',
   lastTrackId: 'sd_player_last_track_v1',
   volume: 'sd_player_volume_v1',
   audioChannel: 'sd_player_channel_v1',

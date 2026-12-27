@@ -3,7 +3,7 @@ import { EQ_FREQUENCIES } from './defaults';
 
 /**
  * Real Web Audio API graph attached to a singleton HTMLAudioElement.
- * Pipeline: audio -> source -> preamp -> 10 BiquadFilters -> bassShelf -> trebleShelf -> panner -> channelMatrix -> analyser -> destination
+ * Pipeline: audio -> source -> preamp -> 10 BiquadFilters -> bassShelf -> trebleShelf -> panner -> channelMatrix -> limiter -> analyser -> destination
  */
 class AudioEngine {
   public audio: HTMLAudioElement;
@@ -20,6 +20,7 @@ class AudioEngine {
   private gainLR: GainNode | null = null;
   private gainRL: GainNode | null = null;
   private gainRR: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   public analyser: AnalyserNode | null = null;
   private initialized = false;
   private currentEQ: EQSettings | null = null;
@@ -27,7 +28,7 @@ class AudioEngine {
 
   constructor() {
     this.audio = new Audio();
-    this.audio.preload = 'metadata';
+    this.audio.preload = 'auto';
     this.audio.crossOrigin = 'anonymous';
   }
 
@@ -45,7 +46,11 @@ class AudioEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
 
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx({ latencyHint: 'playback' });
+      } catch {
+        this.ctx = new AudioCtx();
+      }
       this.source = this.ctx.createMediaElementSource(this.audio);
 
       this.preamp = this.ctx.createGain();
@@ -78,9 +83,17 @@ class AudioEngine {
 
       this.panner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
 
+      // Transparent soft limiter prevents clipping/crackling when EQ boosts bass or preamp
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -1.5;
+      this.limiter.knee.value = 6;
+      this.limiter.ratio.value = 12;
+      this.limiter.attack.value = 0.003;
+      this.limiter.release.value = 0.15;
+
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 256;
-      this.analyser.smoothingTimeConstant = 0.84;
+      this.analyser.smoothingTimeConstant = 0.80;
 
       this.splitter = this.ctx.createChannelSplitter(2);
       this.merger = this.ctx.createChannelMerger(2);
@@ -118,7 +131,8 @@ class AudioEngine {
       this.gainRL.connect(this.merger, 0, 0);
       this.gainLR.connect(this.merger, 0, 1);
       this.gainRR.connect(this.merger, 0, 1);
-      this.merger.connect(this.analyser);
+      this.merger.connect(this.limiter);
+      this.limiter.connect(this.analyser);
 
       this.analyser.connect(this.ctx.destination);
       this.initialized = true;
@@ -219,23 +233,28 @@ class AudioEngine {
     }
 
     const now = this.ctx.currentTime;
-    const isOn = settings.enabled;
+    const isOn = settings.enabled && settings.presetName !== 'Normal';
 
-    // Convert dB preamp to linear gain (dampen slightly if high boost to avoid clipping)
+    // Convert dB preamp to linear gain cleanly
     const preampDb = isOn ? settings.preamp : 0;
     const preampGain = Math.pow(10, preampDb / 20);
-    this.preamp.gain.setTargetAtTime(preampGain, now, 0.03);
+    this.preamp.gain.cancelScheduledValues(now);
+    this.preamp.gain.setTargetAtTime(preampGain, now, 0.025);
 
     this.filters.forEach((filter, i) => {
       const targetGain = isOn ? (settings.bands[i] ?? 0) : 0;
-      filter.gain.setTargetAtTime(targetGain, now, 0.03);
+      filter.gain.cancelScheduledValues(now);
+      filter.gain.setTargetAtTime(targetGain, now, 0.025);
     });
 
-    this.bassShelf.gain.setTargetAtTime(isOn ? settings.bassBoost : 0, now, 0.03);
-    this.trebleShelf.gain.setTargetAtTime(isOn ? settings.trebleBoost : 0, now, 0.03);
+    this.bassShelf.gain.cancelScheduledValues(now);
+    this.bassShelf.gain.setTargetAtTime(isOn ? settings.bassBoost : 0, now, 0.025);
+    this.trebleShelf.gain.cancelScheduledValues(now);
+    this.trebleShelf.gain.setTargetAtTime(isOn ? settings.trebleBoost : 0, now, 0.025);
 
     if (this.panner) {
-      this.panner.pan.setTargetAtTime(isOn ? settings.balance : 0, now, 0.03);
+      this.panner.pan.cancelScheduledValues(now);
+      this.panner.pan.setTargetAtTime(isOn ? settings.balance : 0, now, 0.025);
     }
   }
 

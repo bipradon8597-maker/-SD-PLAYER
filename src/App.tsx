@@ -190,7 +190,16 @@ export default function App() {
   });
 
   const [theme, setTheme] = useState<ThemeConfig>(() => storage.getTheme(DEFAULT_THEME));
-  const [eq, setEq] = useState<EQSettings>(() => storage.getEQ(DEFAULT_EQ));
+  const [eq, setEq] = useState<EQSettings>(() => {
+    try {
+      localStorage.removeItem('sd_player_eq_v1');
+    } catch {}
+    const saved = storage.getEQ(DEFAULT_EQ);
+    if (!saved || !saved.enabled || saved.presetName === 'Normal') {
+      return { ...DEFAULT_EQ };
+    }
+    return saved;
+  });
 
   // Navigation & view state
   const [activeTab, setActiveTab] = useState<ViewTab>('all');
@@ -749,7 +758,14 @@ export default function App() {
   useEffect(() => {
     const audio = audioEngine.audio;
 
-    const onTime = () => setCurrentTime(audio.currentTime || 0);
+    let lastTime = -1;
+    const onTime = () => {
+      const next = audio.currentTime || 0;
+      if (lastTime < 0 || Math.abs(next - lastTime) >= (nowPlayingOpen ? 0.15 : 0.35) || next === 0) {
+        lastTime = next;
+        setCurrentTime(next);
+      }
+    };
     const onMeta = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
@@ -788,7 +804,7 @@ export default function App() {
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
     };
-  }, [currentTrackId, handleNext, repeat]);
+  }, [currentTrackId, handleNext, nowPlayingOpen, repeat]);
 
   // Sync duration placeholder when changing track before metadata loads
   useEffect(() => {
@@ -2900,7 +2916,7 @@ export default function App() {
                   visualizerStyle={theme.visualizerStyle}
                   accent={activeAccent}
                   accentSoft={activeAccentSoft}
-                  onResetToast={() => showToast('Equalizer reset to Flat')}
+                  onResetToast={() => showToast('Equalizer reset to Normal')}
                 />
               </div>
             )}

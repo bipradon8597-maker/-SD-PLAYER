@@ -63,9 +63,12 @@ export function VisualizerCanvas({
     const peaks = peaksRef.current;
     let phase = 0;
 
+    const sizeRef = { w: 0, h: 0 };
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      sizeRef.w = rect.width;
+      sizeRef.h = rect.height;
       canvas.width = Math.max(10, Math.floor(rect.width * dpr));
       canvas.height = Math.max(10, Math.floor(rect.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -76,9 +79,8 @@ export function VisualizerCanvas({
     observer.observe(canvas);
 
     const draw = () => {
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
+      const w = sizeRef.w;
+      const h = sizeRef.h;
       if (w < 4 || h < 4) {
         if (isPlaying) rafId = requestAnimationFrame(draw);
         return;
@@ -159,10 +161,15 @@ export function VisualizerCanvas({
           }
           ctx.lineTo(xs[xs.length - 1], ys[ys.length - 1]);
           ctx.strokeStyle = grad;
+          ctx.lineCap = 'round';
+          // Fast GPU-friendly glow pass (avoids slow software shadowBlur in iframes)
+          if (isPlaying) {
+            ctx.globalAlpha = layer.alpha * 0.28;
+            ctx.lineWidth = layer.lw + 5;
+            ctx.stroke();
+          }
           ctx.globalAlpha = layer.alpha;
           ctx.lineWidth = layer.lw;
-          ctx.shadowColor = layer.colorA;
-          ctx.shadowBlur = isPlaying ? 12 + bassEnergy * 10 : 4;
           ctx.stroke();
 
           // Soft mirror shadow fill
@@ -171,7 +178,6 @@ export function VisualizerCanvas({
           ctx.closePath();
           ctx.globalAlpha = layer.fillAlpha;
           ctx.fillStyle = grad;
-          ctx.shadowBlur = 0;
           ctx.fill();
           ctx.restore();
         });
@@ -291,12 +297,15 @@ export function VisualizerCanvas({
             else ctx.lineTo(x, y);
           }
           ctx.strokeStyle = tr.color;
-          ctx.globalAlpha = tr.alpha;
-          ctx.lineWidth = tr.lw;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
-          ctx.shadowColor = tr.color;
-          ctx.shadowBlur = isPlaying ? 10 : 2;
+          if (isPlaying) {
+            ctx.globalAlpha = tr.alpha * 0.26;
+            ctx.lineWidth = tr.lw + 4.5;
+            ctx.stroke();
+          }
+          ctx.globalAlpha = tr.alpha;
+          ctx.lineWidth = tr.lw;
           ctx.stroke();
           ctx.restore();
         });

@@ -186,7 +186,7 @@ export function EqualizerView({
   };
 
   const handleReset = () => {
-    onChange({ ...DEFAULT_EQ, enabled: eq.enabled });
+    onChange({ ...DEFAULT_EQ, enabled: false, presetName: 'Normal' });
     onResetToast?.();
   };
 
@@ -218,7 +218,17 @@ export function EqualizerView({
           </button>
           <button
             type="button"
-            onClick={() => onChange({ ...eq, enabled: !eq.enabled })}
+            onClick={() =>
+              onChange(
+                eq.enabled
+                  ? { ...eq, enabled: false }
+                  : {
+                      ...eq,
+                      enabled: true,
+                      presetName: eq.presetName === 'Normal' ? 'Custom' : eq.presetName,
+                    }
+              )
+            }
             className="min-h-[42px] px-4 rounded-full text-sm font-semibold flex items-center gap-2 transition-all whitespace-nowrap shrink-0"
             style={{
               backgroundColor: eq.enabled ? 'var(--accent)' : 'var(--bg-elevated)',
@@ -244,7 +254,7 @@ export function EqualizerView({
             Live Output Spectrum
           </span>
           <span className="text-xs font-mono-num text-[var(--text-secondary)]">
-            {eq.enabled ? eq.presetName : 'Bypassed'}
+            {eq.enabled && eq.presetName !== 'Normal' ? eq.presetName : 'Normal (Bypassed)'}
           </span>
         </div>
         <VisualizerCanvas
